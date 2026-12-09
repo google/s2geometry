@@ -50,10 +50,14 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install swig
       - run: mkdir build
+      # Disable WITH_PYTHON_LIMITED_API on:
+      # * ubuntu-22: ships SWIG 4.0.2 (Limited API requires SWIG >= 4.2).
+      # * ubuntu-latest: Ubuntu 26.04 ships SWIG 4.4.0 + Python 3.14, which
+      #   fails with Py_LIMITED_API < 3.13 (https://github.com/swig/swig/issues/3283).
       - run: >
           cmake
           -DWITH_PYTHON=ON
-          -DWITH_PYTHON_LIMITED_API=${{ !startsWith(matrix.runs-on, 'ubuntu-22') && 'ON' || 'OFF' }}
+          -DWITH_PYTHON_LIMITED_API=${{ !startsWith(matrix.runs-on, 'ubuntu-22') && matrix.runs-on != 'ubuntu-latest' && 'ON' || 'OFF' }}
           -DFETCH_ABSEIL=ON
           -DCMAKE_BUILD_TYPE=Dev
           -DCMAKE_CXX_STANDARD=17
