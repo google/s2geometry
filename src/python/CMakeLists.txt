@@ -9,9 +9,10 @@ if (CALL_FROM_SETUP_PY)
     # of the resulting wheel archive
     set(S2GEOMETRY_INSTALL_PREFIX ${CMAKE_INSTALL_PREFIX})
 else()
-    # The Python package is installed directly in the folder of the
-    # detected interpreter (system, user, or virtualenv)
-    set(S2GEOMETRY_INSTALL_PREFIX ${Python3_SITELIB})
+    # The Python package is installed as an s2geometry package in the
+    # site-packages folder of the detected interpreter (system, user, or
+    # virtualenv)
+    set(S2GEOMETRY_INSTALL_PREFIX ${Python3_SITELIB}/s2geometry)
 endif()
 
 include(${SWIG_USE_FILE})
