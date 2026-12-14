@@ -17,11 +17,14 @@
 
 #include "s2/s2projections.h"
 
+#include <gtest/gtest.h>
+
+#include <cmath>
 #include <limits>
 #include <string>
 
-#include <gtest/gtest.h>
 #include "s2/r2.h"
+#include "s2/s1angle.h"
 #include "s2/s2latlng.h"
 #include "s2/s2point.h"
 #include "s2/s2pointutil.h"
@@ -76,6 +79,20 @@ TEST(MercatorProjection, ProjectUnproject) {
   // Test one arbitrary point as a sanity check.
   TestProjectUnproject(proj, R2Point(0, 70.255578967830246),
                        S2LatLng::FromRadians(1, 0).ToPoint());
+}
+
+TEST(MercatorProjection, RoundTripNearPoles) {
+  MercatorProjection proj(180);
+  for (double sign : {-1, 1}) {
+    for (double offset : {1e-4, 1e-8}) {
+      const double lat = sign * (M_PI_2 - offset);
+      const S2Point point = S2LatLng::FromRadians(lat, 1).ToPoint();
+      const R2Point projected = proj.Project(point);
+      EXPECT_TRUE(std::isfinite(projected.y()));
+      EXPECT_LE(S1Angle(point, proj.Unproject(projected)).radians(), 3e-14)
+          << "latitude: " << lat << ", offset from pole: " << offset;
+    }
+  }
 }
 
 }  //  namespace S2

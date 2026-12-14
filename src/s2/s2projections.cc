@@ -18,6 +18,7 @@
 #include "s2/s2projections.h"
 
 #include <cmath>
+#include <limits>
 
 #include "s2/r2.h"
 #include "s2/s1angle.h"
@@ -89,10 +90,12 @@ R2Point MercatorProjection::Project(const S2Point& p) const {
 }
 
 R2Point MercatorProjection::FromLatLng(const S2LatLng& ll) const {
-  // This formula is more accurate near zero than the log(tan()) version.
-  // Note that latitudes of +/- 90 degrees yield "y" values of +/- infinity.
-  double sin_phi = sin(ll.lat());
-  double y = 0.5 * log((1 + sin_phi) / (1 - sin_phi));
+  // Unlike sin(latitude), tan(latitude) preserves the distance to the pole
+  // when the latitude is close to, but not exactly, +/-90 degrees.
+  double phi = ll.lat().radians();
+  double y = fabs(phi) == M_PI_2
+                 ? std::copysign(std::numeric_limits<double>::infinity(), phi)
+                 : std::asinh(std::tan(phi));
   return R2Point(from_radians_ * ll.lng().radians(), from_radians_ * y);
 }
 
@@ -101,10 +104,8 @@ S2Point MercatorProjection::Unproject(const R2Point& p) const {
 }
 
 S2LatLng MercatorProjection::ToLatLng(const R2Point& p) const {
-  // This formula is more accurate near zero than the atan(exp()) version.
   double x = to_radians_ * remainder(p.x(), x_wrap_);
-  double k = exp(2 * to_radians_ * p.y());
-  double y = std::isinf(k) ? M_PI_2 : asin((k - 1) / (k + 1));
+  double y = 2 * std::atan(std::tanh(0.5 * to_radians_ * p.y()));
   return S2LatLng::FromRadians(y, x);
 }
 
