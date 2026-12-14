@@ -242,11 +242,6 @@ bool S2ShapeIndexCell::Decode(int num_shape_ids, Decoder* decoder) {
   int64_t shape_id = 0;  // Shape id is 32-bit, but we guard against overflow.
   S2ClippedShape* clipped = add_shapes(num_clipped);
   for (int j = 0; j < num_clipped; ++j, ++clipped, ++shape_id) {
-    // Ensure we don't overflow a 32 bit shape id.
-    if (shape_id >= std::numeric_limits<int>::max()) {
-      return false;
-    }
-
     if (j > 0 && !decoder->get_varint32(&header)) return false;
 
     // Shape ids come from the encoded data, so each branch below rejects ids
