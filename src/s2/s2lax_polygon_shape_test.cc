@@ -42,6 +42,7 @@
 #include "s2/mutable_s2shape_index.h"
 #include "s2/s1angle.h"
 #include "s2/s2cap.h"
+#include "s2/s2cell_id.h"
 #include "s2/s2coder.h"
 #include "s2/s2coder_testing.h"
 #include "s2/s2contains_point_query.h"
@@ -62,6 +63,7 @@
 
 using absl::string_view;
 using s2coding::CodingHint;
+using s2textformat::MakeCellIdOrDie;
 using s2textformat::MakePointOrDie;
 using s2textformat::MakePolygonOrDie;
 using std::make_unique;
@@ -545,12 +547,18 @@ TEST(S2LaxPolygonShapeTest, BadLoopOffsets) {
 TEST(EncodedS2LaxPolygonShape, BadLoopOffsetsCount) {
   // Claims three loops but encodes only three loop offsets (four are needed).
   // num_vertices() would otherwise read loop_starts_[3], past the end of the
-  // encoded offsets.
-  Encoder encoder;
+  // encoded offsets.  The vertices are S2CellId centers at a single level and
+  // are encoded with CodingHint::COMPACT so that the CELL_IDS format is used,
+  // which keeps this test independent of the host byte order.
   S2LaxPolygonShape shape(vector<S2LaxPolygonShape::Loop>{
-      s2textformat::ParsePointsOrDie("0:0, 0:1, 1:0"),
-      s2textformat::ParsePointsOrDie("2:2, 2:3, 3:2")});
-  shape.Encode(&encoder, CodingHint::FAST);
+      {MakeCellIdOrDie("1/23010").ToPoint(),
+       MakeCellIdOrDie("1/23011").ToPoint(),
+       MakeCellIdOrDie("1/23012").ToPoint()},
+      {MakeCellIdOrDie("2/11001").ToPoint(),
+       MakeCellIdOrDie("2/11002").ToPoint(),
+       MakeCellIdOrDie("2/11003").ToPoint()}});
+  Encoder encoder;
+  shape.Encode(&encoder, CodingHint::COMPACT);
   std::string data(encoder.base(), encoder.length());
   data[1] = 3;  // num_loops
 
