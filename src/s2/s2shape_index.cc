@@ -242,17 +242,18 @@ bool S2ShapeIndexCell::Decode(int num_shape_ids, Decoder* decoder) {
   int64_t shape_id = 0;  // Shape id is 32-bit, but we guard against overflow.
   S2ClippedShape* clipped = add_shapes(num_clipped);
   for (int j = 0; j < num_clipped; ++j, ++clipped, ++shape_id) {
-    // Ensure we don't overflow a 32 bit shape id.
-    if (shape_id >= std::numeric_limits<int>::max()) {
-      return false;
-    }
-
     if (j > 0 && !decoder->get_varint32(&header)) return false;
+
+    // Shape ids come from the encoded data, so each branch below rejects ids
+    // that are out of range before handing them to clipped->Init().  Otherwise
+    // a caller that indexes S2ShapeIndex::shape() with a decoded shape id
+    // reads out of bounds.
     if ((header & 1) == 0) {
       // The clipped shape contains a contiguous range of edges.
       uint32_t shape_id_count = 0;
       if (!decoder->get_varint32(&shape_id_count)) return false;
       shape_id += shape_id_count >> 4;
+      if (shape_id >= num_shape_ids) return false;
       int num_edges = (shape_id_count & 15) + 1;
       clipped->Init(shape_id, num_edges);
       clipped->set_contains_center((header & 2) != 0);
@@ -267,6 +268,7 @@ bool S2ShapeIndexCell::Decode(int num_shape_ids, Decoder* decoder) {
     } else if ((header & 7) == 7) {
       // The clipped shape has no edges.
       shape_id += header >> 4;
+      if (shape_id >= num_shape_ids) return false;
       clipped->Init(shape_id, 0);
       clipped->set_contains_center((header & 8) != 0);
     } else {
@@ -278,6 +280,7 @@ bool S2ShapeIndexCell::Decode(int num_shape_ids, Decoder* decoder) {
       uint32_t shape_delta = 0;
       if (!decoder->get_varint32(&shape_delta)) return false;
       shape_id += shape_delta;
+      if (shape_id >= num_shape_ids) return false;
       int num_edges = (header >> 3) + 1;
       clipped->Init(shape_id, num_edges);
       clipped->set_contains_center((header & 4) != 0);
