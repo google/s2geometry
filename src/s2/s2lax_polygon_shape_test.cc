@@ -45,6 +45,7 @@
 #include "s2/mutable_s2shape_index.h"
 #include "s2/s1angle.h"
 #include "s2/s2cap.h"
+#include "s2/s2cell_id.h"
 #include "s2/s2coder.h"
 #include "s2/s2coder_testing.h"
 #include "s2/s2contains_point_query.h"
@@ -65,6 +66,7 @@
 
 using absl::string_view;
 using s2coding::CodingHint;
+using s2textformat::MakeCellIdOrDie;
 using s2textformat::MakePointOrDie;
 using s2textformat::MakePolygonOrDie;
 using std::make_unique;
@@ -553,12 +555,15 @@ TEST(S2LaxPolygonShapeTest, LoopOffsetsOutOfRange) {
   encoder.Ensure(256);
   encoder.put8(1);          // version
   encoder.put_varint32(2);  // num_loops
+  // S2CellId center points with CodingHint::COMPACT, so the vertices are
+  // encoded as cell ids rather than raw doubles and the test is independent
+  // of host byte order.
   std::vector<S2Point> vertices = {
-      S2LatLng::FromDegrees(0, 0).ToPoint(),
-      S2LatLng::FromDegrees(0, 1).ToPoint(),
-      S2LatLng::FromDegrees(1, 0).ToPoint(),
+      MakeCellIdOrDie("1/23").ToPoint(),
+      MakeCellIdOrDie("1/230").ToPoint(),
+      MakeCellIdOrDie("1/231").ToPoint(),
   };
-  s2coding::EncodeS2PointVector(absl::MakeSpan(vertices), CodingHint::FAST,
+  s2coding::EncodeS2PointVector(absl::MakeSpan(vertices), CodingHint::COMPACT,
                                 &encoder);
   std::vector<uint32_t> loop_starts = {0, 5, 100};
   s2coding::EncodeUintVector<uint32_t>(absl::MakeSpan(loop_starts), &encoder);
