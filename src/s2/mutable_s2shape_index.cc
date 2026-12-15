@@ -2034,6 +2034,22 @@ bool MutableS2ShapeIndex::Init(Decoder* decoder,
     if (!cell->Decode(num_shapes, &cell_decoder)) {
       return false;
     }
+    // The shape and edge ids in the cell come from the encoded data, and
+    // queries pass them straight to shape() and S2Shape::edge(), so reject a
+    // cell that names a shape this index does not hold or an edge that the
+    // shape does not have.
+    for (int j = 0; j < cell->num_clipped(); ++j) {
+      const S2ClippedShape& clipped = cell->clipped(j);
+      const int shape_id = clipped.shape_id();
+      if (shape_id < 0 || static_cast<size_t>(shape_id) >= shapes_.size()) {
+        return false;
+      }
+      const S2Shape* shape = shapes_[shape_id].get();
+      if (shape == nullptr) return false;
+      for (int e = 0; e < clipped.num_edges(); ++e) {
+        if (clipped.edge(e) >= shape->num_edges()) return false;
+      }
+    }
     cell_map_.insert(cell_map_.end(), make_pair(id, std::move(cell)));
   }
   return true;

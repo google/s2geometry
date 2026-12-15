@@ -44,6 +44,8 @@
 #include "absl/types/span.h"
 
 #include "s2/base/log_severity.h"
+#include "s2/encoded_s2cell_id_vector.h"
+#include "s2/encoded_string_vector.h"
 #include "s2/r2.h"
 #include "s2/r2rect.h"
 #include "s2/s1angle.h"
@@ -819,6 +821,32 @@ TEST_F(MutableS2ShapeIndexTest, DecoderCatchesInvalidIndex) {
 
   bool ok = index.Init(&decoder, s2shapeutil::FullDecodeShapeFactory(&decoder));
   EXPECT_FALSE(ok);
+}
+
+TEST_F(MutableS2ShapeIndexTest, DecoderCatchesOutOfRangeEdgeId) {
+  // An encoded index holding a single point shape (one edge), whose only cell
+  // claims that the shape has two edges starting at edge id 100.  Without
+  // validation Init() accepts this, and the first query that reaches those
+  // edges calls S2Shape::edge() with an id past the end of the shape.
+  MutableS2ShapeIndex shapes;
+  shapes.Add(
+      make_unique<S2PointVectorShape>(vector<S2Point>{S2Point(1, 0, 0)}));
+
+  Encoder encoder;
+  encoder.Ensure(64);
+  encoder.put_varint64(10 << 2 | 0);  // max_edges_per_cell = 10, version = 0
+  s2coding::EncodeS2CellIdVector({S2CellId::FromFace(0)}, &encoder);
+  s2coding::StringVectorEncoder cells;
+  Encoder* cell = cells.AddViaEncoder();
+  cell->Ensure(Encoder::kVarintMax64);
+  // The index has one shape, so the cell uses the single-shape encoding: a
+  // contiguous range of ((bits 2-5) + 2) edges starting at (bits 6+).
+  cell->put_varint64(uint64_t{100} << 6 | 0 << 2 | 0);
+  cells.Encode(&encoder);
+
+  Decoder decoder(encoder.base(), encoder.length());
+  MutableS2ShapeIndex index;
+  EXPECT_FALSE(index.Init(&decoder, s2shapeutil::WrappedShapeFactory(&shapes)));
 }
 
 TEST(S2Shape, user_data) {
