@@ -1986,6 +1986,47 @@ TEST(S2Polygon, InitToCellUnionBorder) {
   }
 }
 
+static void ExpectOriginalCellUnionBorder(const S2CellUnion& cells) {
+  // Use the general-purpose snap-and-union construction as a reference. In
+  // addition to the geometry, check loop order and the starting vertices.
+  S2Polygon expected, actual;
+  const S1Angle radius =
+      S1Angle::Radians(0.5 * S2::kMinWidth.GetValue(S2CellId::kMaxLevel));
+  S2Builder builder{
+      S2Builder::Options(s2builderutil::IdentitySnapFunction(radius))};
+  builder.StartLayer(make_unique<S2PolygonLayer>(&expected));
+  for (S2CellId id : cells) builder.AddLoop(S2Loop(S2Cell(id)));
+  S2Error error;
+  ASSERT_TRUE(builder.Build(&error)) << error;
+  actual.InitToCellUnionBorder(cells);
+  EXPECT_THAT(actual, PolygonIdenticalTo(expected));
+}
+
+TEST(S2Polygon, CellUnionBorderSplitEdgeOrder) {
+  // A coarse input edge appears in disconnected pieces on the same loop.
+  vector<S2CellId> ids;
+  for (const char* token : {"80eca2ccc", "80eca2cf", "80eca2d4", "80eca5",
+                            "80eca7", "80ecb4", "80ecbc", "80ece1"}) {
+    ids.push_back(S2CellId::FromToken(token));
+  }
+  ExpectOriginalCellUnionBorder(S2CellUnion(std::move(ids)));
+}
+
+TEST(S2Polygon, CellUnionBorderUnnormalizedLeafCells) {
+  for (int face = 0; face < 6; ++face) {
+    // Retain groups of four leaf siblings near a cube vertex, alongside a
+    // mix of exposed, shared and partially covered edges.
+    S2CellId root = S2CellId::FromFaceIJ(face, S2::kLimitIJ - 1, 0).parent(27);
+    vector<S2CellId> ids;
+    int i = 0;
+    for (auto id = root.range_min(); id <= root.range_max(); id = id.next()) {
+      if (i++ % 11 != 4) ids.push_back(id);
+    }
+    ExpectOriginalCellUnionBorder(S2CellUnion(ids));
+    ExpectOriginalCellUnionBorder(S2CellUnion::FromVerbatim(std::move(ids)));
+  }
+}
+
 TEST(S2Polygon, UnionWithAmbgiuousCrossings) {
   vector<S2Point> a_vertices = {
     S2Point(0.044856812877680216, -0.80679210859571904, 0.5891301722422051),
@@ -4427,6 +4468,23 @@ static void BM_SubtractBoundFromLoopGrid(benchmark::State& state) {
   BenchmarkOpWithBound(state, &factory, &S2Polygon::InitToDifference);
 }
 BENCHMARK(BM_SubtractBoundFromLoopGrid)->RangePair(1, 1<<12, 1<<15, 1<<15);
+
+// Convert a region covering with mixed cell sizes to a polygon. Build the
+// covering outside the timed loop, as when rendering an existing cell union.
+static void BM_CellUnionBorder(benchmark::State& state) {
+  S2RegionCoverer coverer;
+  coverer.mutable_options()->set_max_cells(state.range(0));
+  S2Cap cap(S2LatLng::FromDegrees(43.65, -79.38).ToPoint(),
+            S1Angle::Degrees(0.25));
+  S2CellUnion cells = coverer.GetCovering(cap);
+  for (auto _ : state) {
+    S2Polygon polygon;
+    polygon.InitToCellUnionBorder(cells);
+    benchmark::DoNotOptimize(polygon.num_vertices());
+  }
+  state.SetItemsProcessed(state.iterations() * cells.num_cells());
+}
+BENCHMARK(BM_CellUnionBorder)->Arg(64)->Arg(1024)->Arg(4096);
 
 static void BM_ShapeGetEdge(benchmark::State& state) {
   const int num_loops = state.range(0);
