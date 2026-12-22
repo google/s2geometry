@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <queue>
 #include <stack>
@@ -50,6 +51,7 @@
 #include "s2/s1interval.h"
 #include "s2/s2boolean_operation.h"
 #include "s2/s2builder.h"
+#include "s2/s2builder_graph.h"
 #include "s2/s2builder_layer.h"
 #include "s2/s2builderutil_s2polygon_layer.h"
 #include "s2/s2builderutil_s2polyline_layer.h"
@@ -1357,22 +1359,119 @@ unique_ptr<S2Polygon> S2Polygon::DestructiveUnion(
   return std::move(*queue.top());
 }
 
-void S2Polygon::InitToCellUnionBorder(const S2CellUnion& cells) {
-  // We use S2Builder to compute the union.  Due to rounding errors, we can't
-  // compute an exact union - when a small cell is adjacent to a larger cell,
-  // the shared edges can fail to line up exactly.  Two cell edges cannot come
-  // closer then kMinWidth, so if we have S2Builder snap edges within half
-  // that distance, then we should always merge shared edges without merging
-  // different edges.
-  double snap_radius = 0.5 * S2::kMinWidth.GetValue(S2CellId::kMaxLevel);
-  S2Builder builder{
-      S2Builder::Options(IdentitySnapFunction(S1Angle::Radians(snap_radius)))};
-  builder.StartLayer(make_unique<S2PolygonLayer>(this));
-  for (S2CellId id : cells) {
-    builder.AddLoop(S2Loop{S2Cell{id}});
+namespace {
+
+// Keep the original cell edge ids when assembling split edges. The polygon
+// layer uses these ids to choose the first vertex of each loop and to order
+// the loops, including when several separated pieces came from the same edge.
+class CellUnionBorderLayer final : public S2PolygonLayer {
+ public:
+  using S2PolygonLayer::S2PolygonLayer;
+  vector<Graph::InputEdgeId> cell_edges;
+
+  void Build(const Graph& g, S2Error* error) override {
+    vector<Graph::InputEdgeIdSetId> ids;
+    ids.reserve(g.num_edges());
+    for (Graph::EdgeId e = 0; e < g.num_edges(); ++e) {
+      auto input = g.input_edge_ids(e);
+      ABSL_DCHECK_EQ(input.size(), 1);
+      ids.push_back(g.input_edge_id_set_lexicon().AddSingleton(
+          cell_edges[*input.begin()]));
+    }
+    Graph original(g.options(), &g.vertices(), &g.edges(), &ids,
+                   &g.input_edge_id_set_lexicon(), &g.label_set_ids(),
+                   &g.label_set_lexicon(), g.is_full_polygon_predicate());
+    S2PolygonLayer::Build(original, error);
   }
+};
+
+// On a single cube face, cell edges are intervals on integer grid lines.
+// Split them at input endpoints and cancel shared intervals before converting
+// to points on the sphere. This avoids snapping every interior cell edge.
+void AddSingleFaceBorder(const S2CellUnion& cells, S2Builder* builder,
+                         vector<S2Builder::Graph::InputEdgeId>* cell_edges) {
+  struct Event {
+    uint32_t line;  // Fixed IJ coordinate, with the high bit set for vertical.
+    int pos, edge;
+  };
+  constexpr uint32_t kVertical = uint32_t{1} << 31;
+  vector<Event> events;
+  events.reserve(8 * cells.size());
+  auto add = [&](uint32_t line, int lo, int hi, int edge) {
+    events.push_back({line, lo, edge});
+    events.push_back({line, hi, edge});
+  };
+  for (int n = 0; n < cells.num_cells(); ++n) {
+    S2CellId id = cells[n];
+    int i, j;
+    id.ToFaceIJOrientation(&i, &j, nullptr);
+    int width = id.GetSizeIJ();
+    i &= -width;
+    j &= -width;
+    add(j, i, i + width, 4 * n);
+    add(kVertical | (i + width), j, j + width, 4 * n + 1);
+    add(j + width, i, i + width, 4 * n + 2);
+    add(kVertical | i, j, j + width, 4 * n + 3);
+  }
+  std::sort(events.begin(), events.end(), [](const Event& a, const Event& b) {
+    return std::tie(a.line, a.pos) < std::tie(b.line, b.pos);
+  });
+
+  const int face = cells[0].face();
+  auto point = [face](uint32_t line, int pos) {
+    int fixed = static_cast<int>(line & ~kVertical);
+    int i = (line & kVertical) ? fixed : pos;
+    int j = (line & kVertical) ? pos : fixed;
+    return S2::FaceUVtoXYZ(face, S2::STtoUV(S2::IJtoSTMin(i)),
+                           S2::STtoUV(S2::IJtoSTMin(j))).Normalize();
+  };
+  bool odd = false;
+  int edge = 0;
+  int previous = events.front().pos;
+  for (const auto& e : events) {
+    // On an open interval there is at most one cell on each side. Odd
+    // coverage therefore means exactly one edge; XOR identifies that edge.
+    // All intervals have closed before we advance to a different line.
+    if (odd && previous != e.pos) {
+      S2Point a = point(e.line, previous), b = point(e.line, e.pos);
+      if (edge & 2) std::swap(a, b);  // Top and left edges run backwards.
+      cell_edges->push_back(edge);
+      builder->AddEdge(a, b);
+    }
+    odd = !odd;
+    edge ^= e.edge;
+    previous = e.pos;
+  }
+}
+}  // namespace
+
+void S2Polygon::InitToCellUnionBorder(const S2CellUnion& cells) {
   S2Error error;
-  if (!builder.Build(&error)) {
+  if (!cells.empty() && cells.size() <= std::numeric_limits<int>::max() / 4 &&
+      cells[0].face() == cells[cells.num_cells() - 1].face()) {
+    S2Builder builder{S2Builder::Options()};
+    auto layer = make_unique<CellUnionBorderLayer>(this);
+    auto& cell_edges = layer->cell_edges;
+    builder.StartLayer(std::move(layer));
+    AddSingleFaceBorder(cells, &builder, &cell_edges);
+    builder.Build(&error);
+  } else {
+    // We use S2Builder to compute the union.  Due to rounding errors, we can't
+    // compute an exact union - when a small cell is adjacent to a larger cell,
+    // the shared edges can fail to line up exactly.  Two cell edges cannot come
+    // closer then kMinWidth, so if we have S2Builder snap edges within half
+    // that distance, then we should always merge shared edges without merging
+    // different edges.
+    double snap_radius = 0.5 * S2::kMinWidth.GetValue(S2CellId::kMaxLevel);
+    S2Builder builder{
+        S2Builder::Options(IdentitySnapFunction(S1Angle::Radians(snap_radius)))};
+    builder.StartLayer(make_unique<S2PolygonLayer>(this));
+    for (S2CellId id : cells) {
+      builder.AddLoop(S2Loop{S2Cell{id}});
+    }
+    builder.Build(&error);
+  }
+  if (!error.ok()) {
     ABSL_LOG(DFATAL) << "InitToCellUnionBorder failed: " << error;
   }
   // If there are no loops, check whether the result should be the full
