@@ -183,14 +183,15 @@ void bind_s2cell_id(py::module& m) {
            "Raises ValueError if face, pos, or level is out of range.")
       .def_static("from_token", [](const std::string& token) {
                S2CellId cell = S2CellId::FromToken(token);
-               if (cell == S2CellId::None()) {
+               if (!cell.is_valid()) {
                  throw py::value_error(
                      absl::StrCat("Invalid S2CellId token: '", token, "'"));
                }
                return cell;
            }, py::arg("token"),
            "Return a cell from its token string.\n\n"
-           "Raises ValueError if the token is malformed.")
+           "Raises ValueError if the token is malformed or does not represent\n"
+           "a valid cell.")
       .def_static("from_face_ij", [](int face, int i, int j) {
                MaybeThrowFaceOutOfRange(face);
                MaybeThrowCellIdOutOfRange("i", i, 0, S2CellId::kMaxSize - 1);

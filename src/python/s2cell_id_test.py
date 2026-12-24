@@ -74,6 +74,16 @@ class TestS2CellId(unittest.TestCase):
         self.assertEqual(str(cm.exception),
                          "Invalid S2CellId token: 'invalid_token'")
 
+    def test_from_token_invalid_cell_raises(self):
+        # Well-formed hex, but not a valid cell: "89c25a" has its lowest set
+        # bit in an odd position, and "f" is on face 7.
+        for token in ("89c25a", "f"):
+            with self.subTest(token=token):
+                with self.assertRaises(ValueError) as cm:
+                    s2.S2CellId.from_token(token)
+                self.assertEqual(str(cm.exception),
+                                 f"Invalid S2CellId token: '{token}'")
+
     def test_from_face_ij(self):
         cell = s2.S2CellId.from_face_ij(0, 0, 0)
         self.assertTrue(cell.is_leaf())
