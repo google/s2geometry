@@ -44,6 +44,8 @@
 #include "absl/types/span.h"
 
 #include "s2/base/log_severity.h"
+#include "s2/encoded_s2cell_id_vector.h"
+#include "s2/encoded_string_vector.h"
 #include "s2/r2.h"
 #include "s2/r2rect.h"
 #include "s2/s1angle.h"
@@ -819,6 +821,31 @@ TEST_F(MutableS2ShapeIndexTest, DecoderCatchesInvalidIndex) {
 
   bool ok = index.Init(&decoder, s2shapeutil::FullDecodeShapeFactory(&decoder));
   EXPECT_FALSE(ok);
+}
+
+TEST_F(MutableS2ShapeIndexTest, DecoderCatchesOutOfRangeEdgeCount) {
+  Encoder encoder;
+  encoder.Ensure(Encoder::kVarintMax64);
+  encoder.put_varint64(0);  // max_edges_per_cell == 0, encoding version 0.
+  const vector<S2CellId> cell_ids = {S2CellId::FromFace(0)};
+  s2coding::EncodeS2CellIdVector(cell_ids, &encoder);
+
+  // Header bits 0-1 == 3 selects the general case, where bits 3+ hold the
+  // edge count.  An encoded count of 2**31 + 2 used to reach
+  // S2ClippedShape::Init() as a negative int and leave the clipped shape
+  // claiming two edges that were never written.
+  s2coding::StringVectorEncoder cells;
+  Encoder* cell = cells.AddViaEncoder();
+  cell->Ensure(Encoder::kVarintMax64);
+  cell->put_varint64(((uint64_t{1} << 31) + 2) << 3 | 3);
+  cells.Encode(&encoder);
+
+  Decoder decoder(encoder.base(), encoder.length());
+  MutableS2ShapeIndex index;
+  EXPECT_FALSE(index.Init(
+      &decoder,
+      s2shapeutil::SingletonShapeFactory(
+          make_unique<S2PointVectorShape>(vector<S2Point>{S2Point(1, 0, 0)}))));
 }
 
 TEST(S2Shape, user_data) {
