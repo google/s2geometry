@@ -225,10 +225,14 @@ bool S2ShapeIndexCell::Decode(int num_shape_ids, Decoder* decoder) {
       return true;
     }
     // The cell contains some other combination of edges.
-    int num_edges = header >> 3;
-    clipped->Init(0 /*shape_id*/, num_edges);
+    // Edge counts are int32, but we use int64 to guard against overflow.
+    const int64_t num_edges = header >> 3;
+    if (ABSL_PREDICT_FALSE(num_edges > std::numeric_limits<int32_t>::max())) {
+      return false;
+    }
+    clipped->Init(0 /*shape_id*/, static_cast<int>(num_edges));
     clipped->set_contains_center((header & 4) != 0);
-    return DecodeEdges(num_edges, clipped, decoder);
+    return DecodeEdges(static_cast<int>(num_edges), clipped, decoder);
   }
   // S2ShapeIndex contains more than one shape.
   uint32_t header = 0;
